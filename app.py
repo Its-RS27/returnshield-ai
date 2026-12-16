@@ -124,10 +124,10 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-        .stApp { background: #ffffff; color: #0F172A; }
+        .stApp { background: #0E1117; color: #F8FAFC; }
         [data-testid="stSidebar"] {
-            background: #ffffff;
-            color: #0F172A;
+            background: #0E1117;
+            color: #F8FAFC;
         }
         [data-testid="stSidebar"] label,
         [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p,
@@ -141,27 +141,32 @@ st.markdown(
         [data-testid="stCaptionContainer"] *,
         .stCaption,
         h1, h2, h3 {
-            color: #0F172A !important;
+            color: #F8FAFC !important;
         }
         [data-testid="stMetric"] {
-            background: #ffffff;
-            border: 1px solid #e8edf4;
+            background: #161B22;
+            border: 1px solid #30363D;
             border-radius: 12px;
             padding: 18px 20px;
         }
-        div.stButton > button {
-            background-color: #0F172A;
-            border-color: #0F172A;
+        div.stButton > button,
+        div.stDownloadButton > button {
+            background-color: #FF4B4B;
+            border-color: #FF4B4B;
             color: #FFFFFF !important;
         }
         div.stButton > button:hover,
         div.stButton > button:focus,
-        div.stButton > button:active {
-            background-color: #1E293B;
-            border-color: #1E293B;
+        div.stButton > button:active,
+        div.stDownloadButton > button:hover,
+        div.stDownloadButton > button:focus,
+        div.stDownloadButton > button:active {
+            background-color: #E03E3E;
+            border-color: #E03E3E;
             color: #FFFFFF !important;
         }
-        div.stButton > button * {
+        div.stButton > button *,
+        div.stDownloadButton > button * {
             color: #FFFFFF !important;
         }
         h1 { letter-spacing: -0.035em; }
@@ -186,8 +191,10 @@ with st.sidebar:
 
     st.subheader("Workers per station")
     for station in STATIONS:
-        st.session_state.setdefault(
-            WORKER_SLIDER_KEYS[station], DEFAULT_WORKERS[station]
+        worker_key = WORKER_SLIDER_KEYS[station]
+        st.session_state.setdefault(worker_key, DEFAULT_WORKERS[station])
+        st.session_state[worker_key] = min(
+            max(st.session_state[worker_key], 1), 20
         )
     workers = {
         station: st.slider(
@@ -217,22 +224,33 @@ baseline_metrics = calculate_station_metrics(workers)
 metrics = calculate_dashboard_metrics(
     workers, volume_multiplier, baseline_metrics
 )
-arrival_rate = calculate_arrival_rate(rows) * volume_multiplier
+rate = calculate_arrival_rate(rows) * volume_multiplier
+overloaded = any(
+    metrics["stations"][station]["utilization_pct"] >= 100
+    for station in STATIONS
+)
 
 kpi_columns = st.columns(4)
-kpi_columns[0].metric("Arrival Rate", f"{arrival_rate:.2f} boxes/hr")
+kpi_columns[0].metric("Arrival Rate (boxes/hr)", f"{rate:.2f}")
 kpi_columns[1].metric(
     "Primary Bottleneck", metrics["primary_bottleneck_station"]
 )
 kpi_columns[2].metric(
     "Dock-to-Stock Lead Time",
-    f"{format_hours(metrics['total_lead_time_hours'])} hrs",
+    (
+        "Overloaded (∞)"
+        if overloaded
+        else f"{format_hours(metrics['total_lead_time_hours'])} hrs"
+    ),
 )
-kpi_columns[3].metric(
-    "Total Floor WIP",
-    format_hours(metrics["total_wip_boxes"]),
-    "boxes",
-)
+if overloaded:
+    kpi_columns[3].metric("Total Floor WIP", "Queue Growing")
+else:
+    kpi_columns[3].metric(
+        "Total Floor WIP",
+        format_hours(metrics["total_wip_boxes"]),
+        "boxes",
+    )
 
 st.divider()
 chart_columns = st.columns((1.25, 1))
@@ -241,7 +259,7 @@ station_utilizations = [
     metrics["stations"][station]["utilization_pct"] for station in STATIONS
 ]
 utilization_colors = [
-    "#e55353" if utilization > 85 else "#4f7df3"
+    "#FF4B4B" if utilization > 85 else "#4F7DF3"
     for utilization in station_utilizations
 ]
 utilization_chart = go.Figure(
@@ -260,21 +278,25 @@ utilization_chart = go.Figure(
 utilization_chart.add_hline(
     y=100,
     line_dash="dash",
-    line_color="#334155",
+    line_color="#CBD5E1",
     annotation_text="100% capacity",
     annotation_position="top right",
-    annotation_font_color="#334155",
+    annotation_font_color="#F8FAFC",
 )
 utilization_chart.update_layout(
-    title=dict(text="Station Utilization", font=dict(color="#0F172A")),
-    font=dict(color="#0F172A"),
-    template="plotly_white",
-    yaxis_title=dict(text="Utilization (%)", font=dict(color="#334155")),
+    title=dict(text="Station Utilization", font=dict(color="#F8FAFC")),
+    font=dict(color="#F8FAFC"),
+    template="plotly_dark",
+    yaxis_title=dict(text="Utilization (%)", font=dict(color="#CBD5E1")),
     xaxis_title=None,
-    xaxis=dict(tickfont=dict(color="#334155")),
-    yaxis=dict(rangemode="tozero", tickfont=dict(color="#334155")),
-    plot_bgcolor="white",
-    paper_bgcolor="white",
+    xaxis=dict(tickfont=dict(color="#CBD5E1"), gridcolor="#30363D"),
+    yaxis=dict(
+        rangemode="tozero",
+        tickfont=dict(color="#CBD5E1"),
+        gridcolor="#30363D",
+    ),
+    plot_bgcolor="#0E1117",
+    paper_bgcolor="#0E1117",
     margin=dict(l=20, r=20, t=55, b=20),
     height=390,
     showlegend=False,
@@ -290,17 +312,17 @@ disposition_chart = go.Figure(
         marker_colors=["#4f7df3", "#31a88a", "#f0a43c", "#e55353"],
         textinfo="label+percent",
         textposition="outside",
-        textfont=dict(color="#0F172A"),
+        textfont=dict(color="#F8FAFC"),
         automargin=True,
         sort=False,
     )
 )
 disposition_chart.update_layout(
-    title=dict(text="Disposition Breakdown", font=dict(color="#0F172A")),
-    font=dict(color="#0F172A"),
-    template="plotly_white",
-    plot_bgcolor="white",
-    paper_bgcolor="white",
+    title=dict(text="Disposition Breakdown", font=dict(color="#F8FAFC")),
+    font=dict(color="#F8FAFC"),
+    template="plotly_dark",
+    plot_bgcolor="#0E1117",
+    paper_bgcolor="#0E1117",
     margin=dict(l=65, r=65, t=70, b=100),
     height=430,
     legend=dict(
@@ -310,7 +332,7 @@ disposition_chart.update_layout(
         xanchor="center",
         yanchor="top",
         bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#0F172A"),
+        font=dict(color="#F8FAFC"),
     ),
 )
 
@@ -378,7 +400,7 @@ with copilot_tab:
             else round(bottleneck_utilization, 1)
         )
         metrics_summary = {
-            "arrival_rate_boxes_per_hour": round(arrival_rate, 2),
+            "arrival_rate_boxes_per_hour": round(rate, 2),
             "bottleneck_station": bottleneck,
             "bottleneck_utilization_pct": utilization_summary,
             "total_wip_boxes": format_hours(metrics["total_wip_boxes"]),

@@ -191,6 +191,7 @@ def optimize_staffing(
     total_workers=12,
     csv_path=DATA_FILE,
     operating_hours_per_day=DEFAULT_OPERATING_HOURS_PER_DAY,
+    max_workers_per_station: int = 20,
 ):
     """Minimize the highest station utilization with integer worker counts.
 
@@ -203,6 +204,17 @@ def optimize_staffing(
     total_workers = int(total_workers)
     if total_workers < len(STATIONS):
         raise ValueError(f"At least {len(STATIONS)} workers are required")
+    if (
+        isinstance(max_workers_per_station, bool)
+        or int(max_workers_per_station) != max_workers_per_station
+        or max_workers_per_station < 1
+    ):
+        raise ValueError("max_workers_per_station must be a positive whole number")
+    max_workers_per_station = int(max_workers_per_station)
+    if total_workers > len(STATIONS) * max_workers_per_station:
+        raise ValueError(
+            "total_workers cannot exceed the combined per-station worker limit"
+        )
 
     rows = load_returns_data(csv_path)
     arrival_rate = calculate_arrival_rate(rows, operating_hours_per_day)
@@ -241,7 +253,9 @@ def optimize_staffing(
         objective,
         initial,
         method="SLSQP",
-        bounds=[(1.0, float(total_workers))] * 4 + [(0.0, None)],
+        bounds=[
+            (1.0, float(max_workers_per_station))
+        ] * len(STATIONS) + [(0.0, None)],
         constraints=constraints,
         options={"ftol": 1e-12, "maxiter": 500},
     )
@@ -250,9 +264,14 @@ def optimize_staffing(
 
     def allocations(remaining, stations_left, prefix=()):
         if stations_left == 1:
-            yield prefix + (remaining,)
+            if remaining <= max_workers_per_station:
+                yield prefix + (remaining,)
             return
-        for count in range(1, remaining - stations_left + 2):
+        min_count = max(
+            1, remaining - max_workers_per_station * (stations_left - 1)
+        )
+        max_count = min(max_workers_per_station, remaining - stations_left + 1)
+        for count in range(min_count, max_count + 1):
             yield from allocations(
                 remaining - count, stations_left - 1, prefix + (count,)
             )
