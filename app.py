@@ -1056,6 +1056,697 @@ WAREHOUSE_SIMULATION = register_warehouse_simulation(
     WAREHOUSE_SIMULATION_JS,
 )
 
+STORYBOARD_GUIDE_HTML = """
+<div class="storyboard-shell">
+  <div class="storyboard-toolbar">
+    <div class="storyboard-steps" role="tablist" aria-label="Live floor steps">
+      <button class="storyboard-step" type="button" role="tab" data-step="0" aria-selected="true" tabindex="0">1. Arrive</button>
+      <button class="storyboard-step" type="button" role="tab" data-step="1" aria-selected="false" tabindex="-1">2. Wait in Line</button>
+      <button class="storyboard-step" type="button" role="tab" data-step="2" aria-selected="false" tabindex="-1">3. Jam Alert</button>
+      <button class="storyboard-step" type="button" role="tab" data-step="3" aria-selected="false" tabindex="-1">4. Fast-Track</button>
+    </div>
+    <div class="storyboard-nav" aria-label="Step navigation">
+      <button class="storyboard-nav-button" type="button" data-action="previous">Prev</button>
+      <button class="storyboard-nav-button" type="button" data-action="next">Next</button>
+    </div>
+  </div>
+  <div class="storyboard-stage">
+    <canvas
+      class="storyboard-canvas"
+      width="780"
+      height="150"
+      role="img"
+      aria-label="Returns arrive at a warehouse station."
+    ></canvas>
+  </div>
+  <div class="storyboard-copy" aria-live="polite">
+    <div class="storyboard-title">Returns Arrive</div>
+    <div class="storyboard-caption">Packages roll in from the left. Workers check them and send them down the line.</div>
+  </div>
+</div>
+"""
+
+STORYBOARD_GUIDE_CSS = """
+:host {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: #F8FAFC;
+  color-scheme: dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+}
+.storyboard-shell {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 9px 10px;
+  overflow: hidden;
+  color: #F8FAFC;
+  background: #11151C;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+}
+.storyboard-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+}
+.storyboard-steps,
+.storyboard-nav {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.storyboard-steps {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.storyboard-step,
+.storyboard-nav-button {
+  box-sizing: border-box;
+  min-height: 28px;
+  padding: 5px 8px;
+  color: #CBD5E1;
+  background: #0A0D12;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  font: 600 10px/1.1 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.storyboard-step[data-step="0"] { --step-accent: #4F7DF3; }
+.storyboard-step[data-step="1"] { --step-accent: #F59E0B; }
+.storyboard-step[data-step="2"] { --step-accent: #FF4B4B; }
+.storyboard-step[data-step="3"] { --step-accent: #10B981; }
+.storyboard-step:hover,
+.storyboard-nav-button:hover {
+  color: #FFFFFF;
+  background: #1E2530;
+}
+.storyboard-step[aria-selected="true"] {
+  color: #FFFFFF;
+  background: #1E2530;
+  border-color: var(--step-accent);
+  box-shadow: inset 0 0 0 1px var(--step-accent);
+}
+.storyboard-nav-button {
+  min-width: 45px;
+  color: #F8FAFC;
+  background: #161C26;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.storyboard-step:focus-visible,
+.storyboard-nav-button:focus-visible {
+  outline: 2px solid #4F7DF3;
+  outline-offset: 2px;
+}
+.storyboard-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background: #0A0D12;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+}
+.storyboard-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.storyboard-copy {
+  flex: 0 0 auto;
+  min-height: 36px;
+  overflow: hidden;
+}
+.storyboard-title {
+  margin-bottom: 2px;
+  color: #F8FAFC;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.storyboard-caption {
+  color: #AEB8C5;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+@media (max-width: 640px) {
+  .storyboard-shell { gap: 6px; padding: 7px; }
+  .storyboard-toolbar { gap: 5px; }
+  .storyboard-steps,
+  .storyboard-nav { gap: 3px; }
+  .storyboard-step,
+  .storyboard-nav-button { padding: 5px 6px; font-size: 9px; }
+  .storyboard-nav-button { min-width: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .storyboard-step,
+  .storyboard-nav-button { transition: none; }
+}
+"""
+
+STORYBOARD_GUIDE_JS = """
+const instances = new WeakMap();
+const LOGICAL_WIDTH = 780;
+const LOGICAL_HEIGHT = 150;
+const COLORS = {
+  canvas: "#0A0D12",
+  card: "#11151C",
+  nested: "#161C26",
+  hover: "#1E2530",
+  red: "#FF4B4B",
+  green: "#10B981",
+  amber: "#F59E0B",
+  blue: "#4F7DF3",
+  white: "#F8FAFC",
+  muted: "#94A3B8",
+  box: "#8B5E34",
+  boxTop: "#A8794A",
+  tape: "#F6C453",
+};
+const STEPS = [
+  {
+    title: "Returns Arrive",
+    caption: "Packages roll in from the left. Workers check them and send them down the line.",
+    image: "Packages arrive, get checked by a worker, and roll onward.",
+  },
+  {
+    title: "Waiting in Line",
+    caption: "When a team gets busy, packages stack neatly in the tray—and extra ones pause on the belt.",
+    image: "Packages wait in an amber tray while two extra packages pause on the belt.",
+  },
+  {
+    title: "Bottleneck Alert",
+    caption: "A glowing red box means this team is overloaded. Add workers or hit Auto-Optimize to clear it.",
+    image: "An overloaded team is highlighted with a red border, bar, and helper badge.",
+  },
+  {
+    title: "Fast-Track Shortcut",
+    caption: "Turn on Dark-Store Rerouting (Phase B) to send ready-to-resell items over the green bridge—skipping Refurbish.",
+    image: "A green package takes a curved shortcut from Inspection to Dispatch, past Refurbish.",
+  },
+];
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function easeOutCubic(value) {
+  const t = clamp(value, 0, 1);
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function easeInOutCubic(value) {
+  const t = clamp(value, 0, 1);
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function roundedRect(ctx, x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  ctx.lineTo(x + r, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function drawPackage(ctx, x, y, color = COLORS.box, glowing = false) {
+  ctx.save();
+  if (glowing) {
+    ctx.shadowColor = COLORS.green;
+    ctx.shadowBlur = 12;
+  }
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, 22, 16);
+  ctx.fillStyle = COLORS.boxTop;
+  ctx.fillRect(x + 2, y + 2, 18, 3);
+  ctx.fillStyle = COLORS.tape;
+  ctx.fillRect(x + 9, y, 4, 16);
+  ctx.strokeStyle = glowing ? "#6EE7B7" : "#D6A46C";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, 21, 15);
+  ctx.restore();
+}
+
+function drawWorker(ctx, x, y, elapsed, checking = false) {
+  const bob = Math.floor(elapsed / 600) % 2;
+  const arm = checking ? Math.sin(elapsed / 120) * 2 : 0;
+  ctx.save();
+  ctx.fillStyle = "#F2C9A5";
+  ctx.fillRect(x + 5, y + bob, 9, 8);
+  ctx.fillStyle = COLORS.blue;
+  ctx.fillRect(x + 3, y + 8 + bob, 13, 12);
+  ctx.fillRect(x + 1, y + 10 + bob, 4, 8);
+  ctx.fillRect(x + 14, y + 10 + bob + arm, 5, 4);
+  ctx.fillStyle = "#CBD5E1";
+  ctx.fillRect(x + 4, y + 20 + bob, 4, 6);
+  ctx.fillRect(x + 11, y + 20 + bob, 4, 6);
+  ctx.fillStyle = "#1E293B";
+  ctx.fillRect(x + 3, y + 25 + bob, 6, 2);
+  ctx.fillRect(x + 10, y + 25 + bob, 6, 2);
+  ctx.restore();
+}
+
+function drawBelt(ctx, elapsed, y) {
+  roundedRect(ctx, 34, y, 712, 18, 6);
+  ctx.fillStyle = COLORS.nested;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.save();
+  roundedRect(ctx, 36, y + 2, 708, 14, 5);
+  ctx.clip();
+  ctx.fillStyle = "rgba(148, 163, 184, 0.48)";
+  const offset = (elapsed * 0.035) % 28;
+  for (let x = -24; x < 780; x += 28) {
+    ctx.fillRect(x + offset, y + 8, 10, 2);
+  }
+  ctx.restore();
+}
+
+function drawStation(ctx, x, y, width, height, label, borderColor = "rgba(255, 255, 255, 0.12)", alpha = 1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  roundedRect(ctx, x, y, width, height, 9);
+  ctx.fillStyle = COLORS.card;
+  ctx.fill();
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = COLORS.white;
+  ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textAlign = "left";
+  ctx.fillText(label, x + 12, y + 17);
+  ctx.restore();
+}
+
+function drawArrive(ctx, elapsed) {
+  const beltY = 116;
+  const cycle = 4600;
+  const phase = (elapsed % cycle) / cycle;
+  drawBelt(ctx, elapsed, beltY);
+  drawStation(ctx, 316, 17, 190, 83, "RECEIVING", COLORS.blue);
+  ctx.fillStyle = "#64748B";
+  ctx.font = "500 8px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.fillText("CHECKING", 348, 49);
+  ctx.fillStyle = "#253247";
+  roundedRect(ctx, 348, 55, 66, 5, 2);
+  ctx.fill();
+  let packageX;
+  let packageY;
+  let progress = 0;
+  if (phase < 0.32) {
+    packageX = 46 + easeOutCubic(phase / 0.32) * 302;
+    packageY = beltY - 17;
+  } else if (phase < 0.38) {
+    const step = easeOutCubic((phase - 0.32) / 0.06);
+    packageX = 348 + step * 6;
+    packageY = beltY - 17 - step * 22;
+  } else if (phase < 0.64) {
+    packageX = 354;
+    packageY = beltY - 39;
+    progress = (phase - 0.38) / 0.26;
+  } else if (phase < 0.71) {
+    const step = easeInOutCubic((phase - 0.64) / 0.07);
+    packageX = 354 + step * 23;
+    packageY = beltY - 39 + step * 22;
+  } else {
+    packageX = 377 + ((phase - 0.71) / 0.29) * 330;
+    packageY = beltY - 17;
+  }
+  if (progress > 0) {
+    roundedRect(ctx, 348, 55, 66, 5, 2);
+    ctx.fillStyle = "#253247";
+    ctx.fill();
+    roundedRect(ctx, 348, 55, 66 * clamp(progress, 0, 1), 5, 2);
+    ctx.fillStyle = COLORS.green;
+    ctx.fill();
+  }
+  drawWorker(ctx, 435, 53, elapsed, phase >= 0.38 && phase < 0.64);
+  drawPackage(ctx, packageX, packageY);
+}
+
+function drawWaiting(ctx, elapsed) {
+  const beltY = 116;
+  const cycle = 5200;
+  const phase = (elapsed % cycle) / cycle;
+  drawBelt(ctx, elapsed, beltY);
+  drawStation(ctx, 276, 12, 340, 96, "INSPECTION TEAM", COLORS.amber);
+  roundedRect(ctx, 294, 37, 304, 48, 6);
+  ctx.fillStyle = "#0B1118";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(245, 158, 11, 0.7)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = COLORS.amber;
+  ctx.font = "500 7px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.fillText("WAITING TRAY", 300, 33);
+  const slotStartX = 302;
+  const slotY = 49;
+  const slotGap = 48;
+  const openSlot = phase >= 0.56 && phase < 0.82;
+  for (let index = 0; index < 6; index += 1) {
+    const slotX = slotStartX + index * slotGap;
+    roundedRect(ctx, slotX, slotY, 42, 24, 4);
+    ctx.fillStyle = "#111923";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(245, 158, 11, 0.22)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    if (!(openSlot && index === 0)) {
+      drawPackage(ctx, slotX + 10, slotY + 4);
+    }
+  }
+  const brake = easeOutCubic(phase / 0.2);
+  const firstX = 118 + 99 * brake;
+  const secondX = 63 + 99 * brake;
+  if (phase < 0.66) {
+    drawPackage(ctx, firstX, beltY - 17);
+  } else if (phase < 0.82) {
+    const progress = easeInOutCubic((phase - 0.66) / 0.16);
+    drawPackage(
+      ctx,
+      firstX + (slotStartX + 10 - firstX) * progress,
+      beltY - 17 + (slotY + 4 - (beltY - 17)) * progress
+    );
+  }
+  drawPackage(ctx, secondX, beltY - 17);
+}
+
+function drawJamAlert(ctx, elapsed) {
+  const pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin((elapsed / 1200) * Math.PI * 2));
+  const badgeScale = 1 + 0.08 * Math.sin(((elapsed % 700) / 700) * Math.PI);
+  const x = 278;
+  const y = 16;
+  const width = 224;
+  const height = 112;
+  drawBelt(ctx, elapsed, 119);
+  ctx.save();
+  roundedRect(ctx, x, y, width, height, 10);
+  ctx.fillStyle = COLORS.card;
+  ctx.fill();
+  ctx.strokeStyle = `rgba(255, 75, 75, ${pulse.toFixed(3)})`;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = COLORS.white;
+  ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.fillText("INSPECTION", x + 14, y + 20);
+  ctx.fillStyle = "#FCA5A5";
+  ctx.font = "600 8px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.fillText("TEAM LOAD", x + 14, y + 44);
+  roundedRect(ctx, x + 14, y + 53, 144, 9, 4);
+  ctx.fillStyle = "#3A2025";
+  ctx.fill();
+  roundedRect(ctx, x + 14, y + 53, 136, 9, 4);
+  ctx.fillStyle = COLORS.red;
+  ctx.fill();
+  drawWorker(ctx, x + 28, y + 72, elapsed, false);
+  drawWorker(ctx, x + 70, y + 72, elapsed + 280, false);
+  ctx.restore();
+  ctx.save();
+  const badgeX = x + width - 18;
+  const badgeY = y + 12;
+  ctx.translate(badgeX, badgeY);
+  ctx.scale(badgeScale, badgeScale);
+  roundedRect(ctx, -17, -10, 34, 20, 9);
+  ctx.fillStyle = "rgba(255, 75, 75, 0.18)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 75, 75, 0.8)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = "#FCA5A5";
+  ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textAlign = "center";
+  ctx.fillText("+2", 0, 3.5);
+  ctx.restore();
+}
+
+function arcPoint(progress) {
+  const t = clamp(progress, 0, 1);
+  const inverse = 1 - t;
+  const start = { x: 208, y: 101 };
+  const control = { x: 390, y: 2 };
+  const end = { x: 572, y: 101 };
+  return {
+    x: inverse * inverse * start.x + 2 * inverse * t * control.x + t * t * end.x,
+    y: inverse * inverse * start.y + 2 * inverse * t * control.y + t * t * end.y,
+  };
+}
+
+function drawFastTrack(ctx, elapsed) {
+  const cycle = 4200;
+  const phase = (elapsed % cycle) / cycle;
+  const moveStart = 0.08;
+  const moveEnd = 0.76;
+  const moving = phase >= moveStart && phase <= moveEnd;
+  const progress = moving ? easeInOutCubic((phase - moveStart) / (moveEnd - moveStart)) : (phase < moveStart ? 0 : 1);
+  drawStation(ctx, 28, 91, 178, 48, "INSPECTION", COLORS.blue);
+  drawStation(ctx, 301, 91, 178, 48, "REFURBISH", "rgba(148, 163, 184, 0.2)", 0.34);
+  drawStation(ctx, 574, 91, 178, 48, "DISPATCH", COLORS.green);
+  ctx.save();
+  ctx.setLineDash([6, 6]);
+  ctx.lineDashOffset = -(elapsed * 0.025);
+  ctx.strokeStyle = "rgba(16, 185, 129, 0.56)";
+  ctx.lineWidth = 2;
+  ctx.shadowColor = COLORS.green;
+  ctx.shadowBlur = 7;
+  ctx.beginPath();
+  ctx.moveTo(208, 101);
+  ctx.quadraticCurveTo(390, 2, 572, 101);
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = "rgba(110, 231, 183, 0.9)";
+  ctx.font = "600 8px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textAlign = "center";
+  ctx.fillText("GREEN BRIDGE", 390, 50);
+  ctx.textAlign = "left";
+  if (moving) {
+    for (let index = 9; index >= 0; index -= 1) {
+      const trailProgress = Math.max(0, progress - index * 0.035);
+      const point = arcPoint(trailProgress);
+      const alpha = (1 - index / 10) * 0.48;
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 1.6 + (1 - index / 10), 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(16, 185, 129, ${alpha.toFixed(2)})`;
+      ctx.fill();
+    }
+  }
+  const packagePosition = arcPoint(progress);
+  drawPackage(
+    ctx,
+    packagePosition.x - 11,
+    packagePosition.y - 8,
+    "#0E9F6E",
+    true
+  );
+}
+
+function draw(instance, timestamp) {
+  const elapsed = instance.reduced ? 1600 : Math.max(0, timestamp - instance.startedAt);
+  const ctx = instance.ctx;
+  ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+  ctx.fillStyle = COLORS.canvas;
+  ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+  if (instance.step === 0) {
+    drawArrive(ctx, elapsed);
+  } else if (instance.step === 1) {
+    drawWaiting(ctx, elapsed);
+  } else if (instance.step === 2) {
+    drawJamAlert(ctx, elapsed);
+  } else {
+    drawFastTrack(ctx, elapsed);
+  }
+}
+
+function resizeCanvas(instance) {
+  const rect = instance.canvas.getBoundingClientRect();
+  const cssWidth = Math.max(1, rect.width || LOGICAL_WIDTH);
+  const cssHeight = Math.max(1, rect.height || LOGICAL_HEIGHT);
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const pixelWidth = Math.round(cssWidth * dpr);
+  const pixelHeight = Math.round(cssHeight * dpr);
+  if (instance.canvas.width !== pixelWidth || instance.canvas.height !== pixelHeight) {
+    instance.canvas.width = pixelWidth;
+    instance.canvas.height = pixelHeight;
+  }
+  instance.ctx.setTransform(
+    instance.canvas.width / LOGICAL_WIDTH,
+    0,
+    0,
+    instance.canvas.height / LOGICAL_HEIGHT,
+    0,
+    0
+  );
+  instance.ctx.imageSmoothingEnabled = false;
+  draw(instance, performance.now());
+}
+
+function stopAnimation(instance) {
+  if (instance.frameId) {
+    cancelAnimationFrame(instance.frameId);
+    instance.frameId = 0;
+  }
+}
+
+function startAnimation(instance) {
+  stopAnimation(instance);
+  instance.startedAt = performance.now();
+  draw(instance, instance.startedAt);
+  if (!instance.reduced) {
+    instance.frameId = requestAnimationFrame((timestamp) => animate(instance, timestamp));
+  }
+}
+
+function animate(instance, timestamp) {
+  draw(instance, timestamp);
+  if (!instance.reduced) {
+    instance.frameId = requestAnimationFrame((nextTimestamp) => animate(instance, nextTimestamp));
+  } else {
+    instance.frameId = 0;
+  }
+}
+
+function mount(parentElement) {
+  const root = parentElement.querySelector(".storyboard-shell");
+  const canvas = root?.querySelector(".storyboard-canvas");
+  const ctx = canvas?.getContext("2d", { alpha: false });
+  if (!root || !canvas || !ctx) {
+    throw new Error("The storyboard guide could not initialize its canvas.");
+  }
+  const instance = {
+    root,
+    canvas,
+    ctx,
+    step: 0,
+    startedAt: performance.now(),
+    frameId: 0,
+    reduced: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    listeners: [],
+    resizeObserver: null,
+    motionQuery: window.matchMedia("(prefers-reduced-motion: reduce)"),
+    motionChange: null,
+    resize: null,
+  };
+  const stepButtons = [...root.querySelectorAll(".storyboard-step")];
+  const previousButton = root.querySelector('[data-action="previous"]');
+  const nextButton = root.querySelector('[data-action="next"]');
+  const title = root.querySelector(".storyboard-title");
+  const caption = root.querySelector(".storyboard-caption");
+  const tabList = root.querySelector(".storyboard-steps");
+  if (!previousButton || !nextButton || !title || !caption || !tabList || stepButtons.length !== STEPS.length) {
+    throw new Error("The storyboard guide controls could not be initialized.");
+  }
+
+  function selectStep(index) {
+    instance.step = (index + STEPS.length) % STEPS.length;
+    stepButtons.forEach((button, buttonIndex) => {
+      const selected = buttonIndex === instance.step;
+      button.setAttribute("aria-selected", selected ? "true" : "false");
+      button.tabIndex = selected ? 0 : -1;
+    });
+    title.textContent = STEPS[instance.step].title;
+    caption.textContent = STEPS[instance.step].caption;
+    canvas.setAttribute("aria-label", STEPS[instance.step].image);
+    startAnimation(instance);
+  }
+
+  stepButtons.forEach((button, index) => {
+    const onClick = () => selectStep(index);
+    button.addEventListener("click", onClick);
+    instance.listeners.push(() => button.removeEventListener("click", onClick));
+  });
+  const onPrevious = () => selectStep(instance.step - 1);
+  const onNext = () => selectStep(instance.step + 1);
+  previousButton.addEventListener("click", onPrevious);
+  nextButton.addEventListener("click", onNext);
+  instance.listeners.push(
+    () => previousButton.removeEventListener("click", onPrevious),
+    () => nextButton.removeEventListener("click", onNext)
+  );
+  const onTabKeyDown = (event) => {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      const direction = event.key === "ArrowRight" ? 1 : -1;
+      const nextIndex = (instance.step + direction + STEPS.length) % STEPS.length;
+      selectStep(nextIndex);
+      stepButtons[nextIndex].focus();
+    }
+  };
+  tabList.addEventListener("keydown", onTabKeyDown);
+  instance.listeners.push(() => tabList.removeEventListener("keydown", onTabKeyDown));
+
+  instance.resize = () => resizeCanvas(instance);
+  instance.resizeObserver = new ResizeObserver(instance.resize);
+  instance.resizeObserver.observe(canvas);
+  window.addEventListener("resize", instance.resize);
+  instance.listeners.push(() => window.removeEventListener("resize", instance.resize));
+
+  instance.motionChange = (event) => {
+    instance.reduced = event.matches;
+    startAnimation(instance);
+  };
+  if (instance.motionQuery.addEventListener) {
+    instance.motionQuery.addEventListener("change", instance.motionChange);
+    instance.listeners.push(() => instance.motionQuery.removeEventListener("change", instance.motionChange));
+  } else if (instance.motionQuery.addListener) {
+    instance.motionQuery.addListener(instance.motionChange);
+    instance.listeners.push(() => instance.motionQuery.removeListener(instance.motionChange));
+  }
+
+  resizeCanvas(instance);
+  startAnimation(instance);
+  return {
+    dispose() {
+      stopAnimation(instance);
+      instance.listeners.forEach((removeListener) => removeListener());
+      instance.resizeObserver.disconnect();
+    },
+  };
+}
+
+export default function ({ parentElement }) {
+  let instance = instances.get(parentElement);
+  if (!instance) {
+    instance = mount(parentElement);
+    instances.set(parentElement, instance);
+  }
+  return () => {
+    const mounted = instances.get(parentElement);
+    if (mounted) {
+      mounted.dispose();
+      instances.delete(parentElement);
+    }
+  };
+}
+"""
+
+@st.cache_resource
+def register_storyboard_guide():
+    return st.components.v2.component(
+        "returnshield_storyboard_guide_v1",
+        html=STORYBOARD_GUIDE_HTML,
+        css=STORYBOARD_GUIDE_CSS,
+        js=STORYBOARD_GUIDE_JS,
+    )
+
+
+STORYBOARD_GUIDE = register_storyboard_guide()
+
 
 @st.cache_data
 def load_cached_returns_data(csv_mtime):
@@ -1889,6 +2580,15 @@ if pillars_active:
             width="stretch",
             height=370,
         )
+        with st.expander(
+            "How the Live Floor Works · Step-by-Step Animation",
+            expanded=False,
+        ):
+            STORYBOARD_GUIDE(
+                key="storyboard_guide",
+                width="stretch",
+                height=265,
+            )
     with impact_col:
         with st.container(border=True):
             render_impact_panel(comparison, financial_metrics, pillar_flags)
@@ -1899,6 +2599,15 @@ else:
         width="stretch",
         height=405,
     )
+    with st.expander(
+        "How the Live Floor Works · Step-by-Step Animation",
+        expanded=False,
+    ):
+        STORYBOARD_GUIDE(
+            key="storyboard_guide",
+            width="stretch",
+            height=265,
+        )
 
 st.markdown("<div style='height: 14px'></div>", unsafe_allow_html=True)
 
