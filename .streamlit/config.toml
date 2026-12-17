@@ -1,0 +1,11 @@
+# Save as .streamlit/config.toml
+[theme]
+base = "dark"
+primaryColor = "#FF4B4B"
+backgroundColor = "#0A0D12"
+secondaryBackgroundColor = "#11151C"
+textColor = "#E6EAF0"
+font = "sans serif"
+
+[server]
+runOnSave = true

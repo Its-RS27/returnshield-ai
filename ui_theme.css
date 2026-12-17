@@ -1,0 +1,315 @@
+/* Save next to app.py as ui_theme.css */
+:root {
+  --bg: #0A0D12;
+  --surface: #11151C;
+  --surface-2: #161C26;
+  --surface-hover: #1E2633;
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-strong: rgba(255, 255, 255, 0.16);
+  --text: #F8FAFC;
+  --text-soft: #E6EAF0;
+  --muted: #8B95A5;
+  --danger: #FF4B4B;
+  --danger-hover: #E03E3E;
+  --good: #10B981;
+  --blue: #4F7DF3;
+}
+
+.stApp {
+  background: var(--bg);
+  color: var(--text-soft);
+}
+
+.block-container {
+  max-width: 1380px;
+  padding-top: 1.8rem;
+  padding-bottom: 2.5rem;
+}
+
+/* Sidebar */
+[data-testid="stSidebar"] {
+  background: var(--surface);
+  border-right: 1px solid var(--hairline);
+}
+[data-testid="stSidebar"] [data-testid="stSlider"] {
+  margin-bottom: -0.35rem;
+}
+[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p,
+[data-testid="stSidebar"] p,
+[data-testid="stWidgetLabel"] p {
+  color: var(--text-soft) !important;
+}
+
+/* Sidebar segmented tabs (Phase A | Phase B | Pilot) */
+[data-testid="stSidebar"] [data-baseweb="tab-list"] {
+  background: var(--bg);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 4px;
+}
+[data-testid="stSidebar"] button[data-baseweb="tab"] {
+  flex: 1;
+  justify-content: center;
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+}
+[data-testid="stSidebar"] button[data-baseweb="tab"][aria-selected="true"] {
+  background: #1D2432;
+  color: var(--text);
+}
+[data-testid="stSidebar"] [data-baseweb="tab-highlight"] {
+  display: none !important;
+}
+
+/* Emerald active toggles for ReturnShield pillars */
+[data-testid="stSidebar"] [data-baseweb="checkbox"] input:checked + div {
+  background-color: var(--good) !important;
+  border-color: var(--good) !important;
+}
+
+/* Typography */
+h1 {
+  font-size: clamp(1.55rem, 2.1vw, 2.05rem) !important;
+  letter-spacing: -0.03em;
+  font-weight: 700 !important;
+  color: var(--text) !important;
+  margin-bottom: 0.15rem !important;
+}
+h2, h3 {
+  font-size: clamp(1.02rem, 1.35vw, 1.25rem) !important;
+  letter-spacing: -0.015em;
+  font-weight: 600 !important;
+  color: var(--text) !important;
+}
+[data-testid="stCaptionContainer"] *, .stCaption {
+  color: var(--muted) !important;
+}
+
+/* Top KPI & P&L cards */
+[data-testid="stMetric"] {
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 14px 16px;
+  min-height: 108px;
+  height: 100%;
+  overflow: hidden;
+}
+[data-testid="stMetricLabel"] {
+  color: var(--muted) !important;
+}
+[data-testid="stMetricLabel"] p {
+  font-size: 0.70rem !important;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  color: var(--muted) !important;
+}
+[data-testid="stMetricLabel"] *,
+[data-testid="stMetricValue"] * {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  line-height: 1.2;
+}
+[data-testid="stMetricValue"] {
+  font-size: clamp(1.15rem, 1.65vw, 1.6rem) !important;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  color: var(--text) !important;
+}
+[data-testid="stHorizontalBlock"] {
+  align-items: stretch;
+}
+
+/* Section cards */
+[data-testid="stVerticalBlockBorderWrapper"] {
+  border-color: var(--hairline) !important;
+  background: var(--surface);
+  border-radius: 14px;
+}
+
+/* Primary CTA buttons: red reserved strictly for hero & approve actions */
+div.stButton > button[kind="primary"] {
+  border-radius: 10px;
+  font-weight: 600;
+  background: var(--danger);
+  border: 1px solid var(--danger);
+  color: #FFFFFF !important;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+div.stButton > button[kind="primary"]:hover {
+  background: var(--danger-hover);
+  border-color: var(--danger-hover);
+}
+div.stButton > button[kind="primary"] * {
+  color: #FFFFFF !important;
+}
+
+/* Secondary & Download buttons: crisp dark surface */
+div.stButton > button[kind="secondary"],
+div.stDownloadButton > button {
+  border-radius: 10px;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline-strong);
+  color: var(--text) !important;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+div.stButton > button[kind="secondary"]:hover,
+div.stDownloadButton > button:hover {
+  background: var(--surface-hover);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+div.stButton > button[kind="secondary"] *,
+div.stDownloadButton > button * {
+  color: var(--text) !important;
+}
+
+/* Main tabs, inputs, expanders, alerts */
+button[data-baseweb="tab"] {
+  color: var(--muted);
+}
+button[data-baseweb="tab"][aria-selected="true"] {
+  color: var(--text);
+}
+[data-baseweb="textarea"],
+[data-baseweb="select"] > div,
+[data-baseweb="input"] {
+  background: var(--surface-2) !important;
+  border-color: var(--hairline) !important;
+  border-radius: 10px !important;
+}
+[data-testid="stExpander"] {
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+}
+[data-testid="stAlert"] {
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+}
+hr {
+  border-color: var(--hairline) !important;
+  margin: 1.1rem 0 !important;
+}
+
+/* ReturnShield Impact 2x2 grid + What Just Changed card */
+.rs-impact-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+}
+.rs-impact-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rs-impact-title {
+  font-size: 1.05rem;
+  font-weight: 650;
+  color: var(--text);
+  letter-spacing: -0.015em;
+}
+.rs-impact-sub {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.rs-impact-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.rs-tile {
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  padding: 11px 12px;
+}
+.rs-tile-label {
+  font-size: 0.70rem;
+  color: var(--muted);
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+.rs-tile-val {
+  font-size: 0.98rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  line-height: 1.25;
+}
+.rs-tile-val .rs-before {
+  color: var(--text-soft);
+}
+.rs-tile-val .rs-arrow {
+  color: var(--muted);
+  margin: 0 4px;
+}
+.rs-tile-val .rs-after {
+  color: var(--good);
+}
+.rs-tile-meta {
+  font-size: 0.70rem;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.rs-story {
+  background: rgba(79, 125, 243, 0.08);
+  border: 1px solid rgba(79, 125, 243, 0.28);
+  border-radius: 10px;
+  padding: 12px 13px;
+}
+.rs-story-title {
+  font-size: 0.76rem;
+  font-weight: 650;
+  color: #93C5FD;
+  margin-bottom: 5px;
+}
+.rs-story-body {
+  font-size: 0.80rem;
+  line-height: 1.48;
+  color: var(--text-soft);
+}
+.rs-impact-foot {
+  font-size: 0.71rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+/* Compact optimization confirmation bar */
+.rs-opt-bar {
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.30);
+  border-radius: 10px;
+  padding: 9px 14px;
+  font-size: 0.82rem;
+  color: #A7F3D0;
+  font-variant-numeric: tabular-nums;
+  margin: 0.45rem 0 0.85rem 0;
+}
+
+/* Responsive wrapping: 2x2 KPIs on laptop (<=1100px), 1-col on mobile */
+@media (max-width: 1120px) {
+  [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap;
+  }
+  [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    min-width: 46% !important;
+  }
+}
+@media (max-width: 640px) {
+  [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    min-width: 100% !important;
+  }
+  .rs-impact-grid {
+    grid-template-columns: 1fr;
+  }
+}
