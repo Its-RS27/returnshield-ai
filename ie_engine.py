@@ -193,6 +193,33 @@ def _row_id_order(row, pillar_number):
     return hashlib.sha256(key).hexdigest()
 
 
+def calculate_bottleneck_pressure(
+    utilization_pct: float,
+    queue_boxes: float,
+    workers: int,
+    w_util: float = 0.60,
+    w_queue: float = 0.40,
+) -> float:
+    rho = utilization_pct / 100.0
+    if rho >= 1.0 or queue_boxes == float("inf"):
+        return float("inf")
+    if rho <= 0.0:
+        return 0.0
+    q_pressure = queue_boxes / (queue_boxes + max(1, workers))
+    return 100.0 * (w_util * rho + w_queue * q_pressure)
+
+
+def select_primary_bottleneck(stations_metrics: dict) -> str:
+    return max(
+        stations_metrics,
+        key=lambda station: (
+            stations_metrics[station]["utilization_pct"] >= 100.0,
+            stations_metrics[station]["bottleneck_pressure_index"],
+            stations_metrics[station]["utilization_pct"],
+        ),
+    )
+
+
 def _calculate_metrics_for_rows(
     workers_per_station,
     rows,
@@ -227,6 +254,8 @@ def _calculate_metrics_for_rows(
                     "capacity_boxes_per_hour": 0.0,
                     "utilization_pct": 0.0,
                     "wip_boxes": 0.0,
+                    "queue_boxes": 0.0,
+                    "bottleneck_pressure_index": 0.0,
                     "lead_time_hours": 0.0,
                 }
                 continue
@@ -236,20 +265,27 @@ def _calculate_metrics_for_rows(
         capacity, utilization, wip, lead_time = _erlang_c_metrics(
             station_arrivals[station], service_time, workers[station]
         )
+        utilization_pct = utilization * 100.0
+        queue_boxes = (
+            float("inf")
+            if utilization >= 1.0
+            else max(0.0, wip - utilization * workers[station])
+        )
         station_results[station] = {
             "workers": workers[station],
             "arrival_rate_boxes_per_hour": station_arrivals[station],
             "average_processing_mins": service_time,
             "capacity_boxes_per_hour": capacity,
-            "utilization_pct": utilization * 100.0,
+            "utilization_pct": utilization_pct,
             "wip_boxes": wip,
+            "queue_boxes": queue_boxes,
+            "bottleneck_pressure_index": calculate_bottleneck_pressure(
+                utilization_pct, queue_boxes, workers[station]
+            ),
             "lead_time_hours": lead_time,
         }
 
-    bottleneck = max(
-        STATIONS,
-        key=lambda station: station_results[station]["utilization_pct"],
-    )
+    bottleneck = select_primary_bottleneck(station_results)
     total_lead_time = sum(
         station_results[station]["lead_time_hours"]
         * (refurbish_fraction if station == "Refurbish" else 1.0)
@@ -261,6 +297,9 @@ def _calculate_metrics_for_rows(
         "refurbish_fraction": refurbish_fraction,
         "stations": station_results,
         "primary_bottleneck_station": bottleneck,
+        "peak_bottleneck_pressure_index": station_results[bottleneck][
+            "bottleneck_pressure_index"
+        ],
         "total_lead_time_hours": total_lead_time,
         "total_wip_boxes": sum(
             station["wip_boxes"] for station in station_results.values()
@@ -661,11 +700,10 @@ def optimize_staffing(
     rows=None,
     arrival_rate_boxes_per_hour=None,
 ):
-    """Minimize the highest station utilization with integer worker counts.
+    """Minimize overload and bottleneck pressure with integer worker counts.
 
-    A continuous SLSQP solution guides the search; all feasible integer
-    allocations are then evaluated so the returned staffing is exact for the
-    stated objective.
+    A continuous SLSQP solution checks feasibility; all feasible integer
+    allocations are scored exactly against the ordered objective.
     """
     if isinstance(total_workers, bool) or int(total_workers) != total_workers:
         raise ValueError("total_workers must be a whole number")
@@ -753,11 +791,51 @@ def optimize_staffing(
             )
 
     def allocation_score(allocation):
-        utilizations = [
-            coefficient / allocation[index]
-            for index, coefficient in enumerate(load_coefficients)
-        ]
-        return max(utilizations), sum(utilizations), allocation
+        utilizations_pct = []
+        pressure_indices = []
+        overloaded_utilizations = []
+        total_lead_time = 0.0
+        for index, station in enumerate(STATIONS):
+            arrival_rate_for_station = station_arrivals[index]
+            service_time = average_times.get(station, 0.0)
+            station_workers = allocation[index]
+            if service_time <= 0:
+                if arrival_rate_for_station > 0:
+                    raise ValueError(
+                        f"No positive {station} service time is available"
+                    )
+                utilization_pct = 0.0
+                queue_boxes = 0.0
+                lead_time = 0.0
+            else:
+                _, utilization, wip, lead_time = _erlang_c_metrics(
+                    arrival_rate_for_station, service_time, station_workers
+                )
+                utilization_pct = utilization * 100.0
+                queue_boxes = (
+                    float("inf")
+                    if utilization >= 1.0
+                    else max(0.0, wip - utilization * station_workers)
+                )
+            utilizations_pct.append(utilization_pct)
+            pressure_indices.append(
+                calculate_bottleneck_pressure(
+                    utilization_pct, queue_boxes, station_workers
+                )
+            )
+            if utilization_pct >= 100.0:
+                overloaded_utilizations.append(utilization_pct)
+            total_lead_time += lead_time * (
+                refurb_fraction if station == "Refurbish" else 1.0
+            )
+        return (
+            len(overloaded_utilizations),
+            max(overloaded_utilizations, default=0.0),
+            max(pressure_indices),
+            max(utilizations_pct),
+            total_lead_time,
+            allocation,
+        )
 
     best_allocation = min(
         allocations(total_workers, len(STATIONS)), key=allocation_score

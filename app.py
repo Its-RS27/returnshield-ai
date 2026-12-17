@@ -1925,6 +1925,192 @@ def format_utilization_pct(value):
     return "∞%" if value == float("inf") else f"{value:.1f}%"
 
 
+def build_bottleneck_playbook(
+    metrics, effective_arrival_rate, workers, pillar_flags
+):
+    bn_station = metrics["primary_bottleneck_station"]
+    station_metrics = metrics["stations"][bn_station]
+    bn_util = station_metrics["utilization_pct"]
+    bn_cap = station_metrics["capacity_boxes_per_hour"]
+    bn_queue = station_metrics["queue_boxes"]
+    bn_bpi = station_metrics["bottleneck_pressure_index"]
+    station_arrival_rate = station_metrics["arrival_rate_boxes_per_hour"]
+    station_workers = workers[bn_station]
+    bpi_display = "∞" if bn_bpi == float("inf") else f"{bn_bpi:.0f}"
+    queue_display = (
+        "Unstable" if bn_queue == float("inf") else f"{bn_queue:.2f}"
+    )
+    live_metrics = (
+        f"{bn_station} receives {station_arrival_rate:.2f} boxes/hr against "
+        f"{bn_cap:.2f} boxes/hr capacity with {station_workers} workers "
+        f"({format_utilization_pct(bn_util)} utilization, BPI "
+        f"{bpi_display}/100, {queue_display} queued)."
+    )
+
+    if bn_util >= 100:
+        status_label = "Overloaded"
+        status_tone = "overloaded"
+        throughput_deficit = effective_arrival_rate - bn_cap
+        diagnosis = (
+            f"{live_metrics} WIP is growing because effective arrivals exceed "
+            f"capacity by {throughput_deficit:.2f} boxes/hr."
+        )
+    elif bn_util >= 85:
+        status_label = "Strained"
+        status_tone = "strained"
+        remaining_capacity = max(0.0, bn_cap - station_arrival_rate)
+        diagnosis = (
+            f"{live_metrics} Queues are beginning to build, with only "
+            f"{remaining_capacity:.2f} boxes/hr before capacity."
+        )
+    else:
+        status_label = "Healthy"
+        status_tone = "healthy"
+        spare_capacity = max(
+            0.0, 0.85 * bn_cap - effective_arrival_rate
+        )
+        if bn_util > 0:
+            surge_multiplier = 85.0 / bn_util
+            headroom = (
+                f"The floor is not jammed today: {spare_capacity:.2f} "
+                f"boxes/hr remain before 85%, and {bn_station} is first to "
+                f"bottleneck at {surge_multiplier:.1f}x current volume."
+            )
+        else:
+            headroom = (
+                f"The floor is not jammed today: {spare_capacity:.2f} "
+                f"boxes/hr remain before 85%; at 0.0% utilization, no finite "
+                "current-volume multiplier is defined."
+            )
+        diagnosis = f"{live_metrics} {headroom}"
+
+    if station_workers == 1 and bn_queue >= 0.5:
+            diagnosis += (
+                f" Low-headcount server-pooling risk: the waiting queue is "
+                f"{queue_display} with only one worker."
+            )
+
+    donor_stations = [
+        (
+            station,
+            metrics["stations"][station]["utilization_pct"],
+        )
+        for station in STATIONS
+        if station != bn_station and workers[station] > 1
+    ]
+    all_stations_strained = all(
+        metrics["stations"][station]["utilization_pct"] >= 85
+        for station in STATIONS
+    )
+    if not donor_stations or all_stations_strained:
+        staffing_solution = (
+            "Use ⚡ Auto-Optimize Staffing, then approve the proposed "
+            "temporary surge workers."
+        )
+    else:
+        donor_station, donor_util = min(donor_stations, key=lambda item: item[1])
+        staffing_solution = (
+            f"Use ⚡ Auto-Optimize Staffing to shift a worker from "
+            f"{donor_station} ({format_utilization_pct(donor_util)} "
+            f"utilization) to {bn_station}."
+        )
+
+    pillar_actions = {
+        "Receiving": {
+            1: "Pillar 1 (Zero-3D Pre-Check) to block fit-mismatch returns before dock arrival",
+            2: "Pillar 2 (UPI Lock & Pay) to reduce avoidable COD RTOs",
+        },
+        "Inspection": {
+            1: "Pillar 1 (Zero-3D Pre-Check) to cut fit-mismatch arrivals",
+            2: "Pillar 2 (UPI Lock & Pay) to reduce avoidable COD RTOs",
+        },
+        "Refurbish": {
+            4: "Pillar 4 (Dark-Store Rerouting) to bypass compact sealed items",
+            3: "Pillar 3 (Festive Lock & Retain) to retain occasion-wear as exchanges",
+        },
+        "Dispatch": {
+            4: "Pillar 4 (Dark-Store Rerouting) to restock compact items hyperlocally",
+            5: "Pillar 5 (Seller-to-Seller B2B Transfer) to avoid long-haul return shipping",
+        },
+    }
+    relevant_pillars = pillar_actions[bn_station]
+    off_pillar_actions = [
+        action
+        for pillar, action in relevant_pillars.items()
+        if not pillar_flags.get(pillar, False)
+    ]
+    if off_pillar_actions:
+        pillar_solution = "Turn on " + "; ".join(off_pillar_actions) + "."
+        if bn_station == "Inspection":
+            pillar_solution += (
+                " Use Live AI Return Triage to pre-classify notes and cut "
+                "grading time."
+            )
+    else:
+        pillar_solution = (
+            "Relevant pillars are already absorbing load; tune Pilot "
+            "Assumptions or add headcount."
+        )
+
+    process_fixes = {
+        "Receiving": (
+            "Separate unopened RTOs from customer returns at dock scan so "
+            "sealed boxes skip deep handling."
+        ),
+        "Inspection": (
+            "Use barcode-linked AI note pre-triage and a 3-point fast grading "
+            "checklist to reduce minutes per box."
+        ),
+        "Refurbish": (
+            "Pre-kit standard packaging supplies at benches and route unopened "
+            "Grade-A units straight to Dispatch."
+        ),
+        "Dispatch": (
+            "Batch outbound restock by hyperlocal pin-code zone to cut "
+            "per-box handoff time."
+        ),
+    }
+
+    return {
+        "status_label": status_label,
+        "status_tone": status_tone,
+        "diagnosis": diagnosis,
+        "solutions": [
+            {"title": "Staffing", "text": staffing_solution},
+            {"title": "ReturnShield Pillar", "text": pillar_solution},
+            {"title": "Floor Process", "text": process_fixes[bn_station]},
+        ],
+    }
+
+
+def render_bottleneck_playbook(playbook):
+    status_label = html.escape(playbook["status_label"])
+    status_tone = html.escape(playbook["status_tone"])
+    diagnosis = html.escape(playbook["diagnosis"])
+    solution_tiles = "".join(
+        (
+            '<div class="rs-solution-tile">'
+            f'<div class="rs-solution-title">{html.escape(solution["title"])}</div>'
+            f'<p class="rs-solution-text">{html.escape(solution["text"])}</p>'
+            "</div>"
+        )
+        for solution in playbook["solutions"]
+    )
+    st.markdown(
+        f"""
+        <section class="rs-bn-card">
+          <div class="rs-bn-header">
+            <div class="rs-bn-title">Bottleneck Diagnosis &amp; Solutions</div>
+            <span class="rs-bn-status rs-pill-{status_tone}">{status_label}</span>
+          </div>
+          <p class="rs-bn-diagnosis">{diagnosis}</p>
+          <div class="rs-solutions-grid">{solution_tiles}</div>
+        </section>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def format_hours(value):
     return "Unstable" if value == float("inf") else f"{value:.2f}"
 
@@ -2003,6 +2189,8 @@ def build_simulation_report_csv(metrics):
             "Utilization %",
             "WIP",
             "Lead Time (hrs)",
+            "Queue (Lq)",
+            "BPI (0-100)",
         ]
     )
     for station in STATIONS:
@@ -2018,6 +2206,17 @@ def build_simulation_report_csv(metrics):
                 else f"{utilization:.2f}",
                 format_hours(station_metrics["wip_boxes"]),
                 format_hours(station_metrics["lead_time_hours"]),
+                (
+                    "Unstable"
+                    if station_metrics["queue_boxes"] == float("inf")
+                    else f"{station_metrics['queue_boxes']:.2f}"
+                ),
+                (
+                    "Unstable"
+                    if station_metrics["bottleneck_pressure_index"]
+                    == float("inf")
+                    else f"{station_metrics['bottleneck_pressure_index']:.2f}"
+                ),
             ]
         )
     return report.getvalue()
@@ -2532,9 +2731,30 @@ kpi_columns[0].metric(
     ),
     delta_color="inverse",
 )
+bn_station = metrics["primary_bottleneck_station"]
+bn = metrics["stations"][bn_station]
+bn_util = bn["utilization_pct"]
+bn_q = bn["queue_boxes"]
+bn_bpi = bn["bottleneck_pressure_index"]
+if bn_util >= 100:
+    bn_label = "Active Bottleneck (Overloaded)"
+    bn_delta = (
+        f"BPI ∞ · {format_utilization_pct(bn_util)} util · Queue growing"
+    )
+    bn_delta_color = "inverse"
+elif bn_util >= 85 or bn_bpi >= 65:
+    bn_label = "Active Bottleneck (High Pressure)"
+    bn_delta = f"BPI {bn_bpi:.0f}/100 · {bn_util:.1f}% util · {bn_q:.1f} queued"
+    bn_delta_color = "inverse"
+else:
+    bn_label = "Possible Bottleneck (If Volume Rises)"
+    bn_delta = f"BPI {bn_bpi:.0f}/100 · {bn_util:.1f}% util · {bn_q:.2f} queued"
+    bn_delta_color = "off"
 kpi_columns[1].metric(
-    "Primary Bottleneck",
-    metrics["primary_bottleneck_station"],
+    bn_label,
+    bn_station,
+    delta=bn_delta,
+    delta_color=bn_delta_color,
 )
 kpi_columns[2].metric(
     "Dock-to-Stock Lead Time",
@@ -2552,6 +2772,14 @@ kpi_columns[3].metric(
         else f"{format_hours(metrics['total_wip_boxes'])} boxes"
     ),
 )
+
+bottleneck_playbook = build_bottleneck_playbook(
+    metrics,
+    effective_arrival_rate,
+    workers,
+    pillar_flags,
+)
+render_bottleneck_playbook(bottleneck_playbook)
 
 st.markdown("<div style='height: 14px'></div>", unsafe_allow_html=True)
 
@@ -2844,6 +3072,12 @@ with st.container(border=True):
                 ),
                 "bottleneck_station": bottleneck,
                 "bottleneck_utilization_pct": utilization_summary,
+                "bottleneck_pressure_index": (
+                    "Unstable"
+                    if metrics["peak_bottleneck_pressure_index"]
+                    == float("inf")
+                    else round(metrics["peak_bottleneck_pressure_index"], 1)
+                ),
                 "total_wip_boxes": format_hours(metrics["total_wip_boxes"]),
                 "total_lead_time_hours": format_hours(
                     metrics["total_lead_time_hours"]
@@ -2851,6 +3085,17 @@ with st.container(border=True):
                 "station_utilization_pct": {
                     station: format_utilization_pct(
                         metrics["stations"][station]["utilization_pct"]
+                    )
+                    for station in STATIONS
+                },
+                "queue_boxes": {
+                    station: (
+                        "Unstable"
+                        if metrics["stations"][station]["queue_boxes"]
+                        == float("inf")
+                        else round(
+                            metrics["stations"][station]["queue_boxes"], 2
+                        )
                     )
                     for station in STATIONS
                 },
@@ -3258,6 +3503,14 @@ with st.expander("Data Sources, Methodology & Cohort Audit"):
         st.caption(
             "Little's Law: average work-in-process L equals arrival rate λ "
             "times average time in system W."
+        )
+        st.latex(
+            r"BPI_i = 100 \cdot (0.60 \cdot \rho_i + 0.40 \cdot Q_i), "
+            r"\quad Q_i = \frac{L_{q,i}}{L_{q,i} + c_i}"
+        )
+        st.caption(
+            "BPI combines server utilization with waiting-queue pressure "
+            "relative to each station's workers."
         )
         st.latex(
             r"\rho = \frac{\lambda}{c\mu}, \qquad "

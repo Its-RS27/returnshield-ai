@@ -1,11 +1,22 @@
 import json
 import math
 import os
+import re
+import time
 
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
-MODEL = "gemini-3.5-flash-lite"
+MODEL_FALLBACK_CHAIN = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
+    "gemini-3.1-flash-lite",
+)
+MODEL = MODEL_FALLBACK_CHAIN[0]
+_JSON_RESPONSE_CONFIG = {"response_mime_type": "application/json"}
+_TRANSIENT_STATUS_CODES = {429, 500, 503, 504}
+_TRANSIENT_STATUS_NAMES = {"UNAVAILABLE", "RESOURCE_EXHAUSTED"}
 DISPOSITIONS = {"Restock", "Refurbish", "Liquidate", "Scrap"}
 
 
@@ -27,7 +38,7 @@ def _get_api_key():
     return api_key.strip() if isinstance(api_key, str) and api_key.strip() else None
 
 
-def _generate_json(prompt):
+def _create_gemini_client():
     api_key = _get_api_key()
     if not api_key:
         raise MissingAPIKeyError(
@@ -36,21 +47,148 @@ def _generate_json(prompt):
 
     from google import genai
 
-    client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=prompt,
-        config={"response_mime_type": "application/json"},
+    return genai.Client(api_key=api_key)
+
+
+def _gemini_error_details(error):
+    code = getattr(error, "code", None)
+    if code is None:
+        code = getattr(error, "status_code", None)
+    try:
+        code = int(code) if not isinstance(code, bool) else None
+    except (TypeError, ValueError):
+        code = None
+
+    response = getattr(error, "response", None)
+    if code is None and response is not None:
+        response_code = getattr(response, "status_code", None)
+        try:
+            code = int(response_code) if response_code is not None else None
+        except (TypeError, ValueError):
+            code = None
+
+    status = str(getattr(error, "status", "") or "").upper()
+    message = str(getattr(error, "message", "") or "")
+    error_text = f"{status} {message} {error}".upper()
+    if code is None:
+        match = re.search(r"\b(429|404|500|503|504)\b", error_text)
+        if match:
+            code = int(match.group(1))
+    return code, status, error_text
+
+
+def _is_rate_limit_error(code, status, error_text):
+    return (
+        code == 429
+        or status == "RESOURCE_EXHAUSTED"
+        or "RESOURCE_EXHAUSTED" in error_text
+        or "RATE LIMIT" in error_text
+        or "TOO MANY REQUESTS" in error_text
     )
-    if not response.text:
+
+
+def _is_unsupported_model_error(code, status, error_text):
+    if code == 404 or status in {"NOT_FOUND", "UNSUPPORTED"}:
+        return True
+    model_error = "MODEL" in error_text
+    return model_error and any(
+        phrase in error_text
+        for phrase in ("UNSUPPORTED", "NOT FOUND", "NOT SUPPORTED", "DOES NOT EXIST")
+    )
+
+
+def _is_transient_gemini_error(error, code, status, error_text=""):
+    if (
+        code in _TRANSIENT_STATUS_CODES
+        or status in _TRANSIENT_STATUS_NAMES
+        or any(name in error_text for name in _TRANSIENT_STATUS_NAMES)
+    ):
+        return True
+    try:
+        from google.genai.errors import ServerError
+    except ImportError:
+        return False
+    return isinstance(error, ServerError)
+
+
+def _parse_json_response(response):
+    response_text = getattr(response, "text", None)
+    if not isinstance(response_text, str) or not response_text.strip():
         raise ValueError("Gemini returned an empty response.")
     try:
-        result = json.loads(response.text)
+        result = json.loads(response_text)
     except json.JSONDecodeError as error:
         raise ValueError("Gemini returned invalid JSON.") from error
     if not isinstance(result, dict):
         raise ValueError("Gemini must return a JSON object.")
     return result
+
+
+def _gemini_failure_message(error):
+    if isinstance(error, ValueError):
+        return "All Gemini models returned invalid JSON. Please try again."
+
+    code, status, error_text = _gemini_error_details(error)
+    code_suffix = f" ({code})" if code is not None else ""
+    if _is_rate_limit_error(code, status, error_text):
+        return (
+            f"All Gemini models are rate-limited{code_suffix}. "
+            "Please try again in a few seconds."
+        )
+    if _is_transient_gemini_error(error, code, status, error_text):
+        return (
+            f"All Gemini models are temporarily busy{code_suffix}. "
+            "Please try again in a few seconds."
+        )
+    if _is_unsupported_model_error(code, status, error_text):
+        return (
+            f"All Gemini models are unavailable{code_suffix}. "
+            "Please check model availability and try again."
+        )
+    if code is not None:
+        return (
+            f"Gemini request failed ({code}). "
+            "Check API access and try again."
+        )
+    return "Gemini request failed. Please try again."
+
+
+def _generate_json_with_fallback(client, prompt, config):
+    request_config = dict(config)
+    for sampling_parameter in ("temperature", "top_p", "top_k"):
+        request_config.pop(sampling_parameter, None)
+    request_config["response_mime_type"] = "application/json"
+
+    last_error = None
+    for model in MODEL_FALLBACK_CHAIN:
+        for attempt in range(2):
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config=dict(request_config),
+                )
+            except Exception as error:
+                last_error = error
+                code, status, error_text = _gemini_error_details(error)
+                if _is_unsupported_model_error(code, status, error_text):
+                    break
+                if _is_transient_gemini_error(error, code, status, error_text):
+                    if attempt == 0:
+                        time.sleep(0.8)
+                        continue
+                    break
+                raise RuntimeError(_gemini_failure_message(error)) from error
+
+            try:
+                return _parse_json_response(response)
+            except ValueError as error:
+                last_error = error
+                break
+
+    if last_error is None:
+        raise RuntimeError("No Gemini models are configured.")
+    raise RuntimeError(_gemini_failure_message(last_error)) from last_error
 
 
 def estimate_custom_scenario(
@@ -100,7 +238,11 @@ Return strict JSON with exactly these keys and types:
   "rationale": "One or two concise sentences."
 }}
 """.strip()
-    result = _generate_json(prompt)
+    result = _generate_json_with_fallback(
+        _create_gemini_client(),
+        prompt,
+        _JSON_RESPONSE_CONFIG,
+    )
     if set(result) != {"volume_multiplier", "is_festive", "rationale"}:
         raise ValueError("Gemini returned unexpected custom-scenario fields.")
 
@@ -160,7 +302,11 @@ Return only a JSON object with exactly these fields:
 }}
 The estimated minutes must be a non-negative number. The reason must be one sentence.
 """.strip()
-    result = _generate_json(prompt)
+    result = _generate_json_with_fallback(
+        _create_gemini_client(),
+        prompt,
+        _JSON_RESPONSE_CONFIG,
+    )
 
     disposition = result.get("recommended_disposition")
     if disposition not in DISPOSITIONS:
@@ -210,7 +356,11 @@ Current metrics:
 Return only a JSON object with one field, "recommendations", containing exactly
 three strings. Each string should be a short, practical floor recommendation.
 """.strip()
-    result = _generate_json(prompt)
+    result = _generate_json_with_fallback(
+        _create_gemini_client(),
+        prompt,
+        _JSON_RESPONSE_CONFIG,
+    )
 
     recommendations = result.get("recommendations")
     if (
