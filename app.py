@@ -21,7 +21,7 @@ from ie_engine import (
     STATIONS,
     calculate_arrival_rate,
     load_returns_data,
-    minimum_staffing_for_utilization,
+    minimum_staffing_for_pressure,
     optimize_staffing,
     simulate_returnshield_interventions,
 )
@@ -2115,6 +2115,10 @@ def format_hours(value):
     return "Unstable" if value == float("inf") else f"{value:.2f}"
 
 
+def format_bpi(value):
+    return "∞" if value == float("inf") else f"{value:.0f}/100"
+
+
 def build_what_changed_summary(comparison, financials, pillar_flags):
     sentences = []
     boxes_stopped = comparison["boxes_stopped_before_dispatch"]
@@ -2251,18 +2255,23 @@ def optimize_staffing_sliders():
     signature = build_scenario_signature(
         volume_multiplier, pillar_flags, pilot_assumptions
     )
+    before_metrics = before_comparison["after"]
+    before_utilization_pct = max(
+        station["utilization_pct"]
+        for station in before_metrics["stations"].values()
+    )
+    after_utilization_pct = max(
+        station["utilization_pct"]
+        for station in balanced_metrics["stations"].values()
+    )
+    before_bpi = before_metrics["peak_bottleneck_pressure_index"]
+    after_bpi = balanced_metrics["peak_bottleneck_pressure_index"]
     st.session_state["optimization_comparison"] = {
-        "before_utilization_pct": max(
-            station["utilization_pct"]
-            for station in before_comparison["after"]["stations"].values()
-        ),
-        "after_utilization_pct": max(
-            station["utilization_pct"]
-            for station in balanced_metrics["stations"].values()
-        ),
-        "before_lead_time_hours": before_comparison["after"][
-            "total_lead_time_hours"
-        ],
+        "before_utilization_pct": before_utilization_pct,
+        "after_utilization_pct": after_utilization_pct,
+        "before_bpi": before_bpi,
+        "after_bpi": after_bpi,
+        "before_lead_time_hours": before_metrics["total_lead_time_hours"],
         "after_lead_time_hours": balanced_metrics["total_lead_time_hours"],
         "extra_workers": 0,
         "total_workers": total_workers,
@@ -2274,12 +2283,13 @@ def optimize_staffing_sliders():
         station["utilization_pct"]
         for station in balanced_metrics["stations"].values()
     )
-    if peak_after_balancing < 85:
+    if peak_after_balancing < 85 and after_bpi < 65:
         return
 
     try:
-        surge_workers = minimum_staffing_for_utilization(
-            target_utilization_pct=85,
+        surge_workers = minimum_staffing_for_pressure(
+            target_utilization_pct=85.0,
+            target_bpi=65.0,
             rows=balanced_comparison["rows_after"],
             arrival_rate_boxes_per_hour=balanced_comparison[
                 "after_arrival_rate"
@@ -2293,8 +2303,8 @@ def optimize_staffing_sliders():
     additional_workers = surge_total - total_workers
     if additional_workers <= 0:
         st.session_state["surge_unavailable"] = (
-            "The 85% staffing floor does not require more workers, but the "
-            "balanced scenario still reports an overloaded station."
+            "The pressure-based staffing targets do not require additional "
+            "workers, but the balanced split still crosses a trigger threshold."
         )
         return
 
@@ -2311,6 +2321,7 @@ def optimize_staffing_sliders():
             station["utilization_pct"]
             for station in surge_metrics["stations"].values()
         ),
+        "after_bpi": surge_metrics["peak_bottleneck_pressure_index"],
         "after_lead_time_hours": surge_metrics["total_lead_time_hours"],
         "scenario_signature": signature,
     }
@@ -2336,6 +2347,7 @@ def approve_surge_hiring():
     snapshot.update(
         {
             "after_utilization_pct": request["after_utilization_pct"],
+            "after_bpi": request["after_bpi"],
             "after_lead_time_hours": request["after_lead_time_hours"],
             "extra_workers": request["additional_workers"],
             "total_workers": request["total_workers"],
@@ -2630,8 +2642,9 @@ if surge_request:
             for station in STATIONS
         )
         st.caption(
-            f"Proposed split: {proposed_split} · Peak utilization after surge: "
-            f"{format_utilization_pct(surge_request['after_utilization_pct'])}"
+            f"Proposed split: {proposed_split} · Peak util: "
+            f"{format_utilization_pct(surge_request['after_utilization_pct'])} "
+            f"· Peak BPI: {format_bpi(surge_request['after_bpi'])}"
         )
         approve_col, keep_col, _ = st.columns((1.1, 1.1, 2.0))
         with approve_col:
@@ -2706,14 +2719,18 @@ if (
         if extra_workers
         else "· 0 extra headcount"
     )
+    before_util = optimization_snapshot["before_utilization_pct"]
+    after_util = optimization_snapshot["after_utilization_pct"]
+    before_bpi = optimization_snapshot["before_bpi"]
+    after_bpi = optimization_snapshot["after_bpi"]
+    before_lt = optimization_snapshot["before_lead_time_hours"]
+    after_lt = optimization_snapshot["after_lead_time_hours"]
     st.markdown(
         f'<div class="rs-opt-bar">'
-        f"Bottleneck dropped "
-        f"{format_utilization_pct(optimization_snapshot['before_utilization_pct'])} "
-        f"→ {format_utilization_pct(optimization_snapshot['after_utilization_pct'])} "
-        f"· Lead time cut from "
-        f"{format_hours(optimization_snapshot['before_lead_time_hours'])} → "
-        f"{format_hours(optimization_snapshot['after_lead_time_hours'])} hrs "
+        f"Peak BPI {format_bpi(before_bpi)} → {format_bpi(after_bpi)} · "
+        f"Util {format_utilization_pct(before_util)} → "
+        f"{format_utilization_pct(after_util)} · Lead time "
+        f"{format_hours(before_lt)} → {format_hours(after_lt)} hrs "
         f"{headcount_change}</div>",
         unsafe_allow_html=True,
     )

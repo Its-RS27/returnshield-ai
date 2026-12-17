@@ -4,8 +4,11 @@ import unittest
 from ie_engine import (
     DEFAULT_WORKERS,
     STATIONS,
+    _calculate_metrics_for_rows,
     calculate_bottleneck_pressure,
     calculate_station_metrics,
+    minimum_staffing_for_pressure,
+    optimize_staffing,
     select_primary_bottleneck,
 )
 
@@ -19,6 +22,17 @@ def _station_metrics(utilization_pct, queue_boxes, workers):
             utilization_pct, queue_boxes, workers
         ),
     }
+
+
+def _pressure_trap_rows():
+    return [
+        {
+            "receiving_min": 432.0,
+            "inspection_min": 45.0,
+            "refurbish_min": 0.0,
+            "dispatch_min": 1.0,
+        }
+    ]
 
 
 class BottleneckPressureTests(unittest.TestCase):
@@ -98,6 +112,47 @@ class BottleneckPressureTests(unittest.TestCase):
             ),
             "Overloaded station",
         )
+
+    def test_staffing_water_fill_relieves_solo_queue_before_pooled_station(self):
+        rows = _pressure_trap_rows()
+        pooled_split_metrics = _calculate_metrics_for_rows(
+            {
+                "Receiving": 9,
+                "Inspection": 1,
+                "Refurbish": 1,
+                "Dispatch": 1,
+            },
+            rows,
+            1.0,
+        )
+        receiving = pooled_split_metrics["stations"]["Receiving"]
+        inspection = pooled_split_metrics["stations"]["Inspection"]
+        self.assertAlmostEqual(receiving["utilization_pct"], 80.0)
+        self.assertAlmostEqual(inspection["utilization_pct"], 75.0)
+        self.assertLess(receiving["bottleneck_pressure_index"], 65.0)
+        self.assertGreater(inspection["bottleneck_pressure_index"], 65.0)
+
+        allocation = optimize_staffing(
+            total_workers=13,
+            rows=rows,
+            arrival_rate_boxes_per_hour=1.0,
+        )
+        self.assertEqual(allocation["Receiving"], 9)
+        self.assertEqual(allocation["Inspection"], 2)
+        self.assertEqual(sum(allocation.values()), 13)
+
+    def test_pressure_staffing_adds_worker_for_queue_pressure_alone(self):
+        workers = minimum_staffing_for_pressure(
+            target_utilization_pct=85.0,
+            target_bpi=65.0,
+            rows=_pressure_trap_rows(),
+            arrival_rate_boxes_per_hour=1.0,
+        )
+
+        self.assertEqual(workers["Inspection"], 2)
+        self.assertEqual(workers["Receiving"], 9)
+        self.assertEqual(workers["Refurbish"], 1)
+        self.assertEqual(workers["Dispatch"], 1)
 
 
 if __name__ == "__main__":

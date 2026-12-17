@@ -4,9 +4,6 @@ import math
 from datetime import datetime
 from pathlib import Path
 
-from scipy.optimize import minimize
-
-
 STATIONS = ("Receiving", "Inspection", "Refurbish", "Dispatch")
 EXPECTED_COLUMNS = {
     "return_id",
@@ -245,44 +242,17 @@ def _calculate_metrics_for_rows(
     station_results = {}
     for station in STATIONS:
         service_time = average_times.get(station, 0.0)
-        if service_time <= 0:
-            if station_arrivals[station] == 0:
-                station_results[station] = {
-                    "workers": workers[station],
-                    "arrival_rate_boxes_per_hour": 0.0,
-                    "average_processing_mins": 0.0,
-                    "capacity_boxes_per_hour": 0.0,
-                    "utilization_pct": 0.0,
-                    "wip_boxes": 0.0,
-                    "queue_boxes": 0.0,
-                    "bottleneck_pressure_index": 0.0,
-                    "lead_time_hours": 0.0,
-                }
-                continue
-            raise ValueError(
-                f"No positive {station} service time is available"
-            )
-        capacity, utilization, wip, lead_time = _erlang_c_metrics(
-            station_arrivals[station], service_time, workers[station]
-        )
-        utilization_pct = utilization * 100.0
-        queue_boxes = (
-            float("inf")
-            if utilization >= 1.0
-            else max(0.0, wip - utilization * workers[station])
+        service_metrics = _station_queue_metrics(
+            station_arrivals[station],
+            service_time,
+            workers[station],
+            station,
         )
         station_results[station] = {
             "workers": workers[station],
             "arrival_rate_boxes_per_hour": station_arrivals[station],
             "average_processing_mins": service_time,
-            "capacity_boxes_per_hour": capacity,
-            "utilization_pct": utilization_pct,
-            "wip_boxes": wip,
-            "queue_boxes": queue_boxes,
-            "bottleneck_pressure_index": calculate_bottleneck_pressure(
-                utilization_pct, queue_boxes, workers[station]
-            ),
-            "lead_time_hours": lead_time,
+            **service_metrics,
         }
 
     bottleneck = select_primary_bottleneck(station_results)
@@ -670,6 +640,44 @@ def _erlang_c_metrics(arrival_rate, service_time_mins, workers):
     return capacity, utilization, wip, lead_time_hours
 
 
+def _station_queue_metrics(
+    arrival_rate, service_time_mins, workers, station="station"
+):
+    if service_time_mins <= 0:
+        if arrival_rate > 0:
+            raise ValueError(
+                f"No positive {station} service time is available"
+            )
+        return {
+            "capacity_boxes_per_hour": 0.0,
+            "utilization_pct": 0.0,
+            "wip_boxes": 0.0,
+            "queue_boxes": 0.0,
+            "bottleneck_pressure_index": 0.0,
+            "lead_time_hours": 0.0,
+        }
+
+    capacity, utilization, wip, lead_time = _erlang_c_metrics(
+        arrival_rate, service_time_mins, workers
+    )
+    utilization_pct = utilization * 100.0
+    queue_boxes = (
+        float("inf")
+        if utilization >= 1.0
+        else max(0.0, wip - utilization * workers)
+    )
+    return {
+        "capacity_boxes_per_hour": capacity,
+        "utilization_pct": utilization_pct,
+        "wip_boxes": wip,
+        "queue_boxes": queue_boxes,
+        "bottleneck_pressure_index": calculate_bottleneck_pressure(
+            utilization_pct, queue_boxes, workers
+        ),
+        "lead_time_hours": lead_time,
+    }
+
+
 def calculate_station_metrics(
     workers_per_station,
     csv_path=DATA_FILE,
@@ -700,11 +708,7 @@ def optimize_staffing(
     rows=None,
     arrival_rate_boxes_per_hour=None,
 ):
-    """Minimize overload and bottleneck pressure with integer worker counts.
-
-    A continuous SLSQP solution checks feasibility; all feasible integer
-    allocations are scored exactly against the ordered objective.
-    """
+    """Allocate fixed headcount to the station with the worst BPI rank."""
     if isinstance(total_workers, bool) or int(total_workers) != total_workers:
         raise ValueError("total_workers must be a whole number")
     total_workers = int(total_workers)
@@ -714,8 +718,11 @@ def optimize_staffing(
         isinstance(max_workers_per_station, bool)
         or int(max_workers_per_station) != max_workers_per_station
         or max_workers_per_station < 1
+        or max_workers_per_station > 20
     ):
-        raise ValueError("max_workers_per_station must be a positive whole number")
+        raise ValueError(
+            "max_workers_per_station must be a whole number between 1 and 20"
+        )
     max_workers_per_station = int(max_workers_per_station)
     if total_workers > len(STATIONS) * max_workers_per_station:
         raise ValueError(
@@ -732,115 +739,121 @@ def optimize_staffing(
     )
     if not math.isfinite(arrival_rate) or arrival_rate < 0:
         raise ValueError("arrival_rate_boxes_per_hour must be non-negative")
+    workers = {station: 1 for station in STATIONS}
+    for _ in range(total_workers - len(STATIONS)):
+        metrics = _calculate_metrics_for_rows(workers, rows, arrival_rate)
+        eligible_stations = [
+            station
+            for station in STATIONS
+            if workers[station] < max_workers_per_station
+        ]
+        if not eligible_stations:
+            raise ValueError(
+                "total_workers cannot exceed the combined per-station worker limit"
+            )
+        station = max(
+            eligible_stations,
+            key=lambda name: (
+                metrics["stations"][name]["utilization_pct"] >= 100.0,
+                metrics["stations"][name]["bottleneck_pressure_index"],
+                metrics["stations"][name]["utilization_pct"],
+                metrics["stations"][name]["wip_boxes"],
+            ),
+        )
+        workers[station] += 1
+    return workers
+
+
+def minimum_staffing_for_pressure(
+    target_utilization_pct=85.0,
+    target_bpi=65.0,
+    rows=None,
+    arrival_rate_boxes_per_hour=None,
+    max_workers_per_station=20,
+    csv_path=DATA_FILE,
+    operating_hours_per_day=DEFAULT_OPERATING_HOURS_PER_DAY,
+):
+    """Find each station's minimum staffing to satisfy utilization and BPI."""
+    if (
+        isinstance(target_utilization_pct, bool)
+        or not math.isfinite(target_utilization_pct)
+        or not 0 < target_utilization_pct < 100
+    ):
+        raise ValueError("target_utilization_pct must be between 0 and 100")
+    if (
+        isinstance(target_bpi, bool)
+        or not math.isfinite(target_bpi)
+        or not 0 < target_bpi <= 100
+    ):
+        raise ValueError("target_bpi must be greater than 0 and at most 100")
+    if (
+        isinstance(max_workers_per_station, bool)
+        or int(max_workers_per_station) != max_workers_per_station
+        or not 1 <= max_workers_per_station <= 20
+    ):
+        raise ValueError(
+            "max_workers_per_station must be a whole number between 1 and 20"
+        )
+    max_workers_per_station = int(max_workers_per_station)
+
+    rows = rows if rows is not None else load_returns_data(csv_path)
+    if not rows:
+        raise ValueError("At least one return record is required")
+    arrival_rate = (
+        calculate_arrival_rate(rows, operating_hours_per_day)
+        if arrival_rate_boxes_per_hour is None
+        else arrival_rate_boxes_per_hour
+    )
+    if not math.isfinite(arrival_rate) or arrival_rate < 0:
+        raise ValueError("arrival_rate_boxes_per_hour must be non-negative")
     average_times = calculate_average_processing_times(rows)
-    refurb_fraction = sum(row["refurbish_min"] > 0 for row in rows) / len(rows)
-    station_arrivals = (
-        arrival_rate,
-        arrival_rate,
-        arrival_rate * refurb_fraction,
-        arrival_rate,
-    )
-    load_coefficients = [
-        station_arrivals[index] * average_times[station] / 60.0
-        for index, station in enumerate(STATIONS)
-    ]
+    refurb_fraction = sum(
+        row["refurbish_min"] > 0 for row in rows
+    ) / len(rows)
+    station_arrivals = {
+        "Receiving": arrival_rate,
+        "Inspection": arrival_rate,
+        "Refurbish": arrival_rate * refurb_fraction,
+        "Dispatch": arrival_rate,
+    }
 
-    def objective(values):
-        return values[-1]
-
-    constraints = [
-        {"type": "eq", "fun": lambda values: sum(values[:4]) - total_workers}
-    ]
-    for index, coefficient in enumerate(load_coefficients):
-        constraints.append(
-            {
-                "type": "ineq",
-                "fun": lambda values, i=index, load=coefficient: (
-                    values[4] - load / values[i]
-                ),
-            }
-        )
-
-    initial = [total_workers / len(STATIONS)] * len(STATIONS)
-    initial.append(max(load_coefficients) / initial[0])
-    result = minimize(
-        objective,
-        initial,
-        method="SLSQP",
-        bounds=[
-            (1.0, float(max_workers_per_station))
-        ] * len(STATIONS) + [(0.0, None)],
-        constraints=constraints,
-        options={"ftol": 1e-12, "maxiter": 500},
-    )
-    if not result.success:
-        raise RuntimeError(f"SciPy staffing optimization failed: {result.message}")
-
-    def allocations(remaining, stations_left, prefix=()):
-        if stations_left == 1:
-            if remaining <= max_workers_per_station:
-                yield prefix + (remaining,)
-            return
-        min_count = max(
-            1, remaining - max_workers_per_station * (stations_left - 1)
-        )
-        max_count = min(max_workers_per_station, remaining - stations_left + 1)
-        for count in range(min_count, max_count + 1):
-            yield from allocations(
-                remaining - count, stations_left - 1, prefix + (count,)
+    required_workers = {}
+    for station in STATIONS:
+        best_metrics = None
+        for count in range(1, max_workers_per_station + 1):
+            station_metrics = _station_queue_metrics(
+                station_arrivals[station],
+                average_times[station],
+                count,
+                station,
             )
-
-    def allocation_score(allocation):
-        utilizations_pct = []
-        pressure_indices = []
-        overloaded_utilizations = []
-        total_lead_time = 0.0
-        for index, station in enumerate(STATIONS):
-            arrival_rate_for_station = station_arrivals[index]
-            service_time = average_times.get(station, 0.0)
-            station_workers = allocation[index]
-            if service_time <= 0:
-                if arrival_rate_for_station > 0:
-                    raise ValueError(
-                        f"No positive {station} service time is available"
-                    )
-                utilization_pct = 0.0
-                queue_boxes = 0.0
-                lead_time = 0.0
-            else:
-                _, utilization, wip, lead_time = _erlang_c_metrics(
-                    arrival_rate_for_station, service_time, station_workers
-                )
-                utilization_pct = utilization * 100.0
-                queue_boxes = (
-                    float("inf")
-                    if utilization >= 1.0
-                    else max(0.0, wip - utilization * station_workers)
-                )
-            utilizations_pct.append(utilization_pct)
-            pressure_indices.append(
-                calculate_bottleneck_pressure(
-                    utilization_pct, queue_boxes, station_workers
-                )
+            best_metrics = station_metrics
+            if (
+                station_metrics["utilization_pct"] < target_utilization_pct
+                and station_metrics["bottleneck_pressure_index"] < target_bpi
+            ):
+                required_workers[station] = count
+                break
+        else:
+            best_utilization = best_metrics["utilization_pct"]
+            best_bpi = best_metrics["bottleneck_pressure_index"]
+            utilization_text = (
+                "Unstable"
+                if math.isinf(best_utilization)
+                else f"{best_utilization:.1f}%"
             )
-            if utilization_pct >= 100.0:
-                overloaded_utilizations.append(utilization_pct)
-            total_lead_time += lead_time * (
-                refurb_fraction if station == "Refurbish" else 1.0
+            bpi_text = (
+                "Unstable"
+                if math.isinf(best_bpi)
+                else f"{best_bpi:.1f}/100"
             )
-        return (
-            len(overloaded_utilizations),
-            max(overloaded_utilizations, default=0.0),
-            max(pressure_indices),
-            max(utilizations_pct),
-            total_lead_time,
-            allocation,
-        )
-
-    best_allocation = min(
-        allocations(total_workers, len(STATIONS)), key=allocation_score
-    )
-    return dict(zip(STATIONS, best_allocation))
+            raise ValueError(
+                f"{station} cannot meet utilization < "
+                f"{target_utilization_pct:g}% and BPI < {target_bpi:g}/100 "
+                f"with up to {max_workers_per_station} workers "
+                f"(best: {utilization_text} utilization, BPI {bpi_text})"
+            )
+    return required_workers
 
 
 def minimum_staffing_for_utilization(
